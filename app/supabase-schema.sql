@@ -244,3 +244,116 @@ create policy care_settings_add on public.care_settings for insert to authentica
 drop policy if exists care_settings_change on public.care_settings;
 create policy care_settings_change on public.care_settings for update to authenticated using(public.can_manage_city(city_id)) with check(public.can_manage_city(city_id));
 grant select,insert,update,delete on public.care_events,public.care_tasks,public.care_settings to authenticated;
+-- Город работы — profiles.city_id. Переключатель просмотра меняет preferred_city_id.
+begin;
+set local lock_timeout = '4s';
+alter table public.people add column if not exists curator_id uuid;
+create unique index if not exists profiles_id_work_city on public.profiles(id,city_id);
+create index if not exists people_curator_city on public.people(curator_id,city_id);
+do $$
+begin
+ if not exists (select from pg_constraint where conrelid='public.people'::regclass and conname='people_curator_city_fk') then
+  alter table public.people add constraint people_curator_city_fk
+   foreign key(curator_id,city_id) references public.profiles(id,city_id)
+   on update restrict on delete set null (curator_id);
+ end if;
+end $$;
+
+-- Отдельный учёт Дхарма-чакр. Доступ выдаётся независимо от переключателя города.
+create table public.dc_access(
+ user_id uuid primary key, city_id bigint not null,
+ foreign key(user_id,city_id) references public.profiles(id,city_id) on update restrict on delete cascade
+);
+alter table public.dc_access enable row level security;
+create policy dc_admin on public.dc_access for all to authenticated
+ using (public.is_national_admin()) with check (public.is_national_admin());
+create policy dc_self on public.dc_access for select to authenticated using(user_id=auth.uid());
+revoke all on public.dc_access from anon,authenticated;
+grant select,insert,delete on public.dc_access to authenticated;
+
+create function public.dc_allowed(target bigint) returns boolean language sql stable security definer set search_path=''
+as $$ select public.is_national_admin() or exists(select from public.dc_access where user_id=auth.uid() and city_id=target) $$;
+revoke all on function public.dc_allowed(bigint) from public,anon;
+grant execute on function public.dc_allowed(bigint) to authenticated;
+
+create table public.dc_members(
+ id bigint generated always as identity primary key,
+ city_id bigint not null references public.cities(id),
+ full_name text not null check(length(trim(full_name)) between 1 and 160),
+ contact text not null default '', note text not null default '',
+ curator_id uuid, joined_on date not null default current_date,
+ unique(id,city_id),
+ constraint dc_curator_city_fk foreign key(curator_id,city_id) references public.profiles(id,city_id)
+ on update restrict on delete set null (curator_id)
+);
+create index dc_member_city on public.dc_members(city_id,curator_id);
+create table public.dc_schedule(
+ city_id bigint references public.cities(id), weekday int check(weekday between 0 and 6),
+ primary key(city_id,weekday)
+);
+create table public.dc_meetings(
+ id bigint generated always as identity primary key, city_id bigint not null references public.cities(id),
+ held_on date not null, version integer not null default 1,
+ unique(city_id,held_on), unique(id,city_id)
+);
+create table public.dc_visits(
+ city_id bigint not null, meeting_id bigint not null, member_id bigint not null,
+ primary key(meeting_id,member_id),
+ foreign key(meeting_id,city_id) references public.dc_meetings(id,city_id) on delete cascade,
+ foreign key(member_id,city_id) references public.dc_members(id,city_id) on delete cascade
+);
+create table public.dc_contacts(
+ id bigint generated always as identity primary key, city_id bigint not null, member_id bigint not null,
+ created_at timestamptz not null default now(), author uuid default auth.uid() references public.profiles(id) on delete set null,
+ outcome text not null check(outcome in ('sent','ok','help','later','pause','stop','resume')),
+ note text not null default '', follow_up date,
+ foreign key(member_id,city_id) references public.dc_members(id,city_id) on delete cascade
+);
+create index dc_contact_member on public.dc_contacts(city_id,member_id,created_at desc);
+do $$
+declare t text;
+begin
+ foreach t in array array['dc_members','dc_schedule','dc_meetings','dc_visits','dc_contacts'] loop
+  execute format('alter table public.%I enable row level security',t);
+  execute format('create policy dc_city on public.%I for all to authenticated using (public.dc_allowed(city_id)) with check (public.dc_allowed(city_id))',t);
+  execute format('revoke all on public.%I from anon, authenticated',t);
+  execute format('grant select on public.%I to authenticated',t);
+ end loop;
+end $$;
+grant insert,delete on public.dc_schedule to authenticated;
+grant insert,update,delete on public.dc_members to authenticated;
+grant insert(city_id,member_id,outcome,note,follow_up) on public.dc_contacts to authenticated;
+
+-- Вся отметка сохраняется одной транзакцией. Повторное сохранение устаревшей версии запрещено.
+create function public.dc_save_meeting(target bigint, day_key date, attendees bigint[], expected_version int, remove_meeting boolean default false)
+returns bigint language plpgsql security definer set search_path='' as $$
+declare mid bigint;
+begin
+ if target is null or not public.dc_allowed(target) then raise exception 'Нет доступа к городу'; end if;
+ if expected_version=0 and not remove_meeting then
+  insert into public.dc_meetings(city_id,held_on) values(target,day_key) on conflict do nothing returning id into mid;
+ else
+  update public.dc_meetings set version=version+1 where city_id=target and held_on=day_key and version=expected_version returning id into mid;
+ end if;
+ if mid is null then raise exception 'Встреча уже изменена. Обновите страницу.'; end if;
+ if remove_meeting then delete from public.dc_meetings where id=mid; return mid; end if;
+ delete from public.dc_visits where meeting_id=mid;
+ insert into public.dc_visits(city_id,meeting_id,member_id) select distinct target,mid,x from unnest(attendees) x;
+ return mid;
+end $$;
+revoke all on function public.dc_save_meeting(bigint,date,bigint[],int,boolean) from public,anon;
+grant execute on function public.dc_save_meeting(bigint,date,bigint[],int,boolean) to authenticated;
+-- Только имена и идентификаторы в доступных городах. Правила чтения profiles не меняются.
+create or replace function public.city_curators()
+returns table(id uuid, "cityId" bigint, name text)
+language sql stable security definer set search_path = ''
+as $$
+ select p.id, p.city_id, coalesce(nullif(btrim(p.name),''),'Участник '||left(p.id::text,6))
+ from public.profiles p join public.cities c on c.id=p.city_id
+ where c.active and (public.can_manage_city(p.city_id) or public.dc_allowed(p.city_id))
+ order by lower(btrim(p.name)),p.id
+$$;
+revoke all on function public.city_curators() from public,anon;
+grant execute on function public.city_curators() to authenticated;
+notify pgrst, 'reload schema';
+commit;
