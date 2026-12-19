@@ -74,10 +74,15 @@ aside .brand{font-size:17px;white-space:nowrap}
 main,.view,.shell,.care-task,.care-person>div,.person>div,.profile-title>div{min-width:0}
 main{width:100%}
 main>header{display:flex;flex-wrap:wrap;gap:12px;margin-bottom:22px}
-.modes{display:flex;order:-1;border:1px solid var(--line);background:#e8edf0;padding:4px;gap:3px;border-radius:15px;margin-right:auto}
-.modes a{flex:auto;display:grid;place-items:center;text-align:center;border-radius:11px;text-decoration:none;padding:11px 15px;font-size:14px;font-weight:650;color:#475664}
-.modes a[aria-current]{background:white;color:var(--accent);box-shadow:0 1px 5px #21344820}
-#dcLink[aria-current]{color:#11655c}
+.city-controls{display:flex;align-items:stretch;gap:8px;max-width:100%;min-width:0}
+.city-controls select{min-height:44px}
+#accountingMode{flex:none;padding:9px 10px 9px 14px;border-radius:999px;font-weight:750;color:var(--green2);background-color:var(--mint);border-color:transparent}
+@media(max-width:520px){
+ main>header .brand.mobile b{display:none}
+ main>header .city-controls{max-width:calc(100% - 52px)}
+ main>header #installApp{order:2;margin:0}
+ #accountingMode{font-size:14px}
+}
 .brand-mark{background:#c64e1e;box-shadow:none}
 .dc-mode .brand-mark{background:#11655c}
 .tab svg{height:21px;width:21px;stroke:currentColor;fill:none;stroke-width:1.75;stroke-linejoin:round;stroke-linecap:round;flex:none}
@@ -149,8 +154,6 @@ button:disabled{cursor:default}
 .dc-mode .weekday-grid label{padding:8px 0;text-align:center}
 @media(max-width:999px){
  main>header .brand{margin-right:auto}
- .modes{order:3;width:100%}
- .modes a{font-size:clamp(12px,3.3vw,14px);padding:10px 4px}
 }
 @media(max-width:740px){
  #people .tools select{grid-row:2}

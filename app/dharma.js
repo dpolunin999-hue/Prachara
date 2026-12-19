@@ -1,6 +1,12 @@
 // Режим выбирается до загрузки данных. В режиме ДЧ запросы к базе новичков не выполняются.
 const dcMode=new URLSearchParams(location.search).get("mode")==="dc";
-document.querySelector(dcMode?"#dcLink":"#kmLink").setAttribute("aria-current","page");
+const modePicker=document.querySelector("#accountingMode");
+modePicker.value=dcMode?"dc":"km";
+modePicker.onchange=()=>{
+ const next=modePicker.value;
+ modePicker.value=dcMode?"dc":"km";
+ location.assign(next==="dc"?"?mode=dc":"./")
+};
 if(dcMode)document.querySelector(".shell").inert=true;
 const dcToday=()=>dateKey(new Date());
 const dcDate=d=>new Date(d.slice(0,10)+"T12:00:00").toLocaleDateString("ru-RU",{day:"numeric",month:"short",year:"numeric"});
