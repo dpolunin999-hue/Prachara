@@ -1,0 +1,30 @@
+name: Проверка входа и базы Учёта
+on:
+  schedule:
+    - cron: '23 0,6,12,18 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/availability.yml'
+      - 'app/supabase-adapter.js'
+permissions: {}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Проверить страницу, авторизацию и запрос к городам
+        shell: bash
+        run: |
+          set -eu
+          site=https://dpolunin999-hue.github.io/Prachara/app
+          api=https://cxqrrynltflfmfotlhdu.supabase.co
+          get() { curl --fail --silent --show-error --retry 3 --retry-all-errors --connect-timeout 8 --max-time 25 "$@"; }
+          key=$(get "$site/supabase-adapter.js" | grep -oE 'sb_publishable_[a-zA-Z0-9_-]+')
+          test -n "$key"
+          get -H "apikey: $key" "$api/auth/v1/settings" | jq -e '.external.email == true' >/dev/null
+          get -H "apikey: $key" "$api/rest/v1/cities?select=id&limit=1" | jq -e 'type == "array"' >/dev/null
+          get "$site/" | grep 'supabase-adapter.js' >/dev/null
+          get "$site/dharma.js" | grep 'loadDharma' >/dev/null
+          echo "Страница, авторизация по почте и запрос к базе работают."
