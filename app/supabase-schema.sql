@@ -259,7 +259,7 @@ begin
  end if;
 end $$;
 
--- Отдельный учёт Дхарма-чакр. Доступ выдаётся независимо от переключателя города.
+-- Отдельный учёт Дхармачакр. Доступ по выбранному городу. dc_access сохранена для совместимости.
 create table public.dc_access(
  user_id uuid primary key, city_id bigint not null,
  foreign key(user_id,city_id) references public.profiles(id,city_id) on update restrict on delete cascade
@@ -271,8 +271,8 @@ create policy dc_self on public.dc_access for select to authenticated using(user
 revoke all on public.dc_access from anon,authenticated;
 grant select,insert,delete on public.dc_access to authenticated;
 
-create function public.dc_allowed(target bigint) returns boolean language sql stable security definer set search_path=''
-as $$ select public.is_national_admin() or exists(select from public.dc_access where user_id=auth.uid() and city_id=target) $$;
+create or replace function public.dc_allowed(target bigint) returns boolean language sql stable security definer set search_path=''
+as $$ select auth.uid() is not null and public.can_manage_city(target) $$;
 revoke all on function public.dc_allowed(bigint) from public,anon;
 grant execute on function public.dc_allowed(bigint) to authenticated;
 
